@@ -3,7 +3,10 @@ import express from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { globalRateLimit } from "./middleware/rate-limit.js";
+import { authRouter } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
+import { meRouter } from "./routes/me.js";
 
 export function createApp() {
   const app = express();
@@ -18,7 +21,10 @@ export function createApp() {
   );
   app.use(express.json({ limit: "100kb" }));
 
+  app.use("/api/v1", globalRateLimit);
   app.use("/api/v1/health", healthRouter);
+  app.use("/api/v1/auth", authRouter);
+  app.use("/api/v1/me", meRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

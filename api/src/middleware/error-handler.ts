@@ -6,18 +6,21 @@ export class AppError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
   public readonly details: Record<string, unknown>;
+  public readonly headers: Record<string, string>;
 
   constructor(
     statusCode: number,
     code: string,
     message: string,
     details: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
   ) {
     super(message);
     this.name = "AppError";
     this.statusCode = statusCode;
     this.code = code;
     this.details = details;
+    this.headers = headers;
   }
 }
 
@@ -38,6 +41,9 @@ export function errorHandler(
   _next: NextFunction,
 ): void {
   if (err instanceof AppError) {
+    for (const [header, value] of Object.entries(err.headers)) {
+      res.setHeader(header, value);
+    }
     res.status(err.statusCode).json({
       error: {
         code: err.code,
@@ -82,7 +88,7 @@ export function errorHandler(
   logger.error({ err }, "Unhandled error");
   res.status(500).json({
     error: {
-      code: "INTERNAL_SERVER_ERROR",
+      code: "INTERNAL_ERROR",
       message: "An unexpected error occurred",
       details: {},
     },
