@@ -68,6 +68,7 @@ Only the API talks to the database. The web app never imports Prisma and never s
 - Show a short plan before large changes.
 - Do not change the Prisma schema without being asked. If a task needs a schema change, stop and say so.
 - Run lint, type-check and tests before saying a task is done. Report real output, not assumptions.
+- Never run `git commit`, `git push`, `git amend` or change git remotes unless the human asks. The human controls git history.
 - End every task by updating `docs/PROGRESS.md` (done, next, open issues, anything surprising).
 - If something in the brief is ambiguous or seems wrong, ask instead of improvising.
 

@@ -3,9 +3,9 @@
 Updated by the coding agent at the end of every task. Paste this file into a new Claude chat to bring it up to speed.
 
 ## Current status
-Phase: 1, foundation (auth complete)
-Last completed task: 002 auth (`docs/task/002-auth.md`)
-Next task: 003 (next task brief in `docs/task/`)
+Phase: 1, foundation (catalogue API and seed data complete)
+Last completed task: 003 catalogue (`docs/task/003-catalogue.md`)
+Next task: 004 (next task brief in `docs/task/`)
 
 ## Done
 - **001 scaffold:**
@@ -24,6 +24,13 @@ Next task: 003 (next task brief in `docs/task/`)
   - Implemented IPv6 `/64`-aware client IP normalization (`src/lib/ip.ts`) and Upstash Redis sliding-window rate limiting (`src/middleware/rate-limit.ts`) with global 300/min, `RL_AUTH`, `RL_OTP_SEND`, `RL_OTP_VERIFY`, `RL_READ`, `429` + `Retry-After` + `RATE_LIMITED`, fail-closed `503` on auth/OTP routes, and fail-open on public reads.
   - Implemented `requireAuth` and `requireRole` guards (`src/middleware/auth.ts`) and all `docs/API.md` section 2 routes in `src/routes/auth.ts` and `src/routes/me.ts` (including `/me` profile and `/me/addresses` CRUD), all sending `Cache-Control: private, no-store`.
   - Verified all 16 Vitest tests (6 unit + 10 integration against Neon & Upstash), live end-to-end Brevo OTP registration/verification/login/logout (email delivered to Primary inbox), seeded owner login, live 6-attempt login `429` rate limiting, `typecheck`, `lint`, and `build`.
+- **003 public catalogue API and seed data:**
+  - Implemented the four public catalogue endpoints in `api/src/routes/catalogue.ts` and `api/src/services/catalogue.ts`: `GET /api/v1/categories`, `GET /api/v1/products`, `GET /api/v1/products/:slug`, `GET /api/v1/delivery-zones`.
+  - Added strict Zod validation for `GET /products` query parameters (unknown parameters return `VALIDATION_ERROR`), repeatable `dietary` AND filtering, case-insensitive `flavour` option filtering, `minPrice`/`maxPrice` on `basePrice` (kobo), case-insensitive `q` search across `name` and `description`, sorting (`popular` by `OrderItem` count with alphabetical fallback, `newest`, `price_asc`, `price_desc`), and pagination (`pageSize` default 12, capped at 48).
+  - Implemented parameterised `$queryRaw` (`Prisma.sql`) facet queries for `categories`, `dietary` (using `CROSS JOIN LATERAL unnest(p."dietaryTags")`), and `types`, each excluding its own filter dimension while keeping all other active filters.
+  - Added CDN caching helper (`api/src/lib/http-cache.ts`) sending `Cache-Control: public, s-maxage=60, stale-while-revalidate=300` and SHA-256 `ETag` with `If-None-Match` -> `304` support, protected by fail-open `RL_READ`.
+  - Extended `api/prisma/seed.ts` (idempotent upserts by slug, fictional Lagos data, single placeholder image constant `/images/placeholder-product.svg`) with 8 categories and 24 products across cakes, cupcakes, cheesecakes, savoury pastries, small chops, yoghurt & parfaits, and snack boxes. Verified `npx prisma db seed` runs twice cleanly with zero duplicates.
+  - Added isolated fixture-based tests in `api/tests/catalogue.test.ts` (8 tests); all 24 tests across 3 test files pass, plus live manual checks, `typecheck`, `lint`, and `build`.
 
 ## Decisions made while building
 - **Prisma version (`7.10.1`):** Pinned `prisma`, `@prisma/client`, and `@prisma/adapter-pg` to `^7.10.1`. Prisma `8.0.1` replaces `@prisma/client` with `@prisma/orm-postgres` and a contract-based workflow, whereas this project uses `schema.prisma` and `@prisma/client`.
@@ -36,17 +43,20 @@ Next task: 003 (next task brief in `docs/task/`)
 - **Non-enumerating 60-second OTP resend cooldown:** Enforced via Redis `SET NX EX 60` keyed on `(purpose, email)` (in addition to `OtpCode.createdAt` in Postgres) so both registered and unregistered emails return the exact same `429` cooldown behavior without leaking account existence.
 - **Error code alignment:** Updated unhandled 500 error code in `api/src/middleware/error-handler.ts` from `INTERNAL_SERVER_ERROR` to `INTERNAL_ERROR` to match `docs/API.md` section 1.
 - **Automated email test isolation:** Added a test-only `setEmailSenderForTests` hook in `src/services/email.ts` (strictly restricted to `NODE_ENV=test`) so Vitest integration tests capture OTP codes in memory without sending bounced emails through Brevo to fake `@sweetmoments.test` addresses.
+- **Seed idempotency for sizes & options:** Since `ProductSize` and `ProductOption` have no composite unique constraints in `schema.prisma`, `seed.ts` syncs child rows by matching `(productId, name)` and `(productId, group, name)` so repeated runs update in place without duplicating rows or changing existing IDs.
+- **Placeholder image URL:** Used local constant `PLACEHOLDER_IMAGE_URL = "/images/placeholder-product.svg"` across seeded categories and products (no external hotlinking); will be replaced during the Cloudinary media task.
 - **Seed delivery zone fees (kobo):** Lekki `350000`, Victoria Island `350000`, Yaba `300000`, Ikeja `400000`, Mainland `450000`, Other `0` (quote-based).
 - **Placeholder home page branding:** Displayed `"SweetMoments"` and the `"Demo project, not a real business"` notice per `CONTEXT.md` and `PRD.md` (the 001 brief mentioned the older `"Velvet Crumb Cakes"` name).
 - **Web fonts (temporary):** Removed default `next/font/google` fetch from `web/src/app/layout.tsx` so `next build` works offline during scaffolding; typography will be added in the storefront UI phase.
 
 ## Open issues and questions
+- **Schema index observations (no schema change made):** `Product` currently indexes `[categoryId, isActive]` and `slug`. At larger catalogue sizes, dedicated indexes on `Product(isActive, productType, basePrice)`, `Product(createdAt)`, a PostgreSQL GIN index on `Product(dietaryTags)`, and `OrderItem(productId)` (for `sort=popular` count) would speed up filtered/sorted queries. Not urgent at ~24 products, flagged for review if/when we add a migration.
 - Which custom sender domain (with SPF and DKIM) will Brevo use before public launch? (Verified personal sender works for local dev and delivered to Primary inbox.)
 - Is a 10-minute slot hold long enough for bank transfers?
 - Confirm placeholder delivery zone fees seeded in `api/prisma/seed.ts` before checkout is built.
 
 ## Environment notes
-- Neon project created: yes (`DATABASE_URL` pooled and `DIRECT_URL` direct configured in `api/.env`; migrations applied and seeded)
+- Neon project created: yes (`DATABASE_URL` pooled and `DIRECT_URL` direct configured in `api/.env`; migrations applied and seeded with 8 categories & 24 products)
 - Upstash Redis configured in `api/.env`: yes (live sliding-window rate limiting verified)
 - Brevo configured in `api/.env`: yes (Authorized IPs blocking disabled; live OTP delivery verified to Primary inbox)
 - Paystack test keys added to `api/.env`: no
