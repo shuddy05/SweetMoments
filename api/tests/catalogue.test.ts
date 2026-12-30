@@ -93,10 +93,11 @@ describe("Public catalogue API", () => {
         },
         options: {
           create: [
-            { group: OptionGroup.FLAVOUR, name: "Red Velvet", priceDelta: 100_000, isActive: true },
-            { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 0, isActive: true },
-            { group: OptionGroup.FLAVOUR, name: "Matcha", priceDelta: 200_000, isActive: false },
-            { group: OptionGroup.ADD_ON, name: "Candles", priceDelta: 150_000, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 0, sortOrder: 3, isDefault: false, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Red Velvet", priceDelta: 0, sortOrder: 1, isDefault: true, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 50_000, sortOrder: 2, isDefault: false, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Matcha", priceDelta: 200_000, sortOrder: 4, isDefault: false, isActive: false },
+            { group: OptionGroup.ADD_ON, name: "Candles", priceDelta: 150_000, sortOrder: 1, isDefault: false, isActive: true },
           ],
         },
       },
@@ -124,7 +125,7 @@ describe("Public catalogue API", () => {
         },
         options: {
           create: [
-            { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0, sortOrder: 1, isDefault: true, isActive: true },
           ],
         },
       },
@@ -152,7 +153,7 @@ describe("Public catalogue API", () => {
         },
         options: {
           create: [
-            { group: OptionGroup.VARIANT, name: "Vegetarian", priceDelta: 0, isActive: true },
+            { group: OptionGroup.VARIANT, name: "Vegetarian", priceDelta: 0, sortOrder: 1, isDefault: true, isActive: true },
           ],
         },
       },
@@ -180,7 +181,7 @@ describe("Public catalogue API", () => {
         },
         options: {
           create: [
-            { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 0, isActive: true },
+            { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 0, sortOrder: 1, isDefault: true, isActive: true },
           ],
         },
       },
@@ -531,13 +532,29 @@ describe("Public catalogue API", () => {
       "8 inch",
       "10 inch",
     ]);
-    expect(detail.options.FLAVOUR.map((o: { name: string }) => o.name)).toEqual([
-      "Chocolate",
-      "Red Velvet",
+    expect(
+      detail.options.FLAVOUR.map(
+        (o: { name: string; priceDelta: number; isDefault: boolean; sortOrder: number }) => ({
+          name: o.name,
+          priceDelta: o.priceDelta,
+          isDefault: o.isDefault,
+          sortOrder: o.sortOrder,
+        }),
+      ),
+    ).toEqual([
+      { name: "Red Velvet", priceDelta: 0, isDefault: true, sortOrder: 1 },
+      { name: "Vanilla", priceDelta: 50_000, isDefault: false, sortOrder: 2 },
+      { name: "Chocolate", priceDelta: 0, isDefault: false, sortOrder: 3 },
     ]);
-    expect(detail.options.ADD_ON.map((o: { name: string }) => o.name)).toEqual([
-      "Candles",
-    ]);
+    expect(
+      detail.options.ADD_ON.map(
+        (o: { name: string; isDefault: boolean; sortOrder: number }) => ({
+          name: o.name,
+          isDefault: o.isDefault,
+          sortOrder: o.sortOrder,
+        }),
+      ),
+    ).toEqual([{ name: "Candles", isDefault: false, sortOrder: 1 }]);
 
     // Matching If-None-Match returns 304 with no body
     const notModified = await request(app)
@@ -571,5 +588,78 @@ describe("Public catalogue API", () => {
       .set("If-None-Match", first.headers.etag as string);
     expect(second.status).toBe(304);
     expect(second.text).toBe("");
+  });
+
+  it("audits every active product in the database for valid option defaults and non-negative priceDelta", async () => {
+    const requiredGroups = new Set<OptionGroup>([
+      OptionGroup.FLAVOUR,
+      OptionGroup.FILLING,
+      OptionGroup.FROSTING,
+      OptionGroup.VARIANT,
+    ]);
+
+    const activeProducts = await prisma.product.findMany({
+      where: { isActive: true },
+      select: {
+        slug: true,
+        options: {
+          where: { isActive: true },
+          select: {
+            group: true,
+            name: true,
+            priceDelta: true,
+            isDefault: true,
+            sortOrder: true,
+          },
+        },
+      },
+    });
+
+    expect(activeProducts.length).toBeGreaterThanOrEqual(24);
+
+    for (const product of activeProducts) {
+      const byGroup = new Map<OptionGroup, typeof product.options>();
+      for (const option of product.options) {
+        expect(
+          option.priceDelta,
+          `${product.slug} (${option.group}:${option.name}) has negative priceDelta`,
+        ).toBeGreaterThanOrEqual(0);
+
+        const list = byGroup.get(option.group) ?? [];
+        list.push(option);
+        byGroup.set(option.group, list);
+      }
+
+      for (const [group, options] of byGroup.entries()) {
+        const defaults = options.filter((o) => o.isDefault);
+
+        if (requiredGroups.has(group)) {
+          expect(
+            defaults,
+            `${product.slug} group ${group} must have exactly one default`,
+          ).toHaveLength(1);
+          expect(
+            defaults[0]?.priceDelta,
+            `${product.slug} group ${group} default must have priceDelta 0`,
+          ).toBe(0);
+        } else if (group === OptionGroup.ADD_ON) {
+          expect(
+            defaults,
+            `${product.slug} ADD_ON must not have any default`,
+          ).toHaveLength(0);
+        }
+      }
+    }
+
+    const redVelvetRes = await request(app)
+      .get("/api/v1/products/classic-red-velvet-celebration-cake")
+      .set("x-forwarded-for", testIp);
+    expect(redVelvetRes.status).toBe(200);
+    expect(redVelvetRes.body.data.options.FLAVOUR[0]).toMatchObject({
+      name: "Red Velvet",
+      priceDelta: 0,
+      isDefault: true,
+      sortOrder: 1,
+    });
   });
 });

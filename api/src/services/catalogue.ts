@@ -107,6 +107,8 @@ export interface ProductDetail extends ProductListItem {
         id: string;
         name: string;
         priceDelta: number;
+        isDefault: boolean;
+        sortOrder: number;
       }>
     >
   >;
@@ -397,8 +399,10 @@ export async function getProductBySlug(
           group: true,
           name: true,
           priceDelta: true,
+          isDefault: true,
+          sortOrder: true,
         },
-        orderBy: [{ group: "asc" }, { name: "asc" }],
+        orderBy: [{ group: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
       },
     },
   });
@@ -414,6 +418,8 @@ export async function getProductBySlug(
       id: option.id,
       name: option.name,
       priceDelta: option.priceDelta,
+      isDefault: option.isDefault,
+      sortOrder: option.sortOrder,
     });
     groupedOptions[option.group] = list;
   }

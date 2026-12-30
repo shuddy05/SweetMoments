@@ -436,11 +436,15 @@ describe("Auth, OTP, account, role guards, and rate limiting", () => {
     const email = nextTestEmail("ratelimit");
     const ip = nextTestIp();
 
-    for (let i = 0; i < 5; i += 1) {
-      const res = await request(app)
-        .post("/api/v1/auth/login")
-        .set("x-forwarded-for", ip)
-        .send({ email, password: "WrongPassword!123" });
+    const firstFive = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        request(app)
+          .post("/api/v1/auth/login")
+          .set("x-forwarded-for", ip)
+          .send({ email, password: "WrongPassword!123" }),
+      ),
+    );
+    for (const res of firstFive) {
       expect(res.status).toBe(401);
     }
 

@@ -225,6 +225,8 @@ model ProductOption {
   group      OptionGroup
   name       String      // "Red velvet", "Beef", "Candles"
   priceDelta Int         @default(0) // kobo
+  sortOrder  Int         @default(0)
+  isDefault  Boolean     @default(false)
   isActive   Boolean     @default(true)
   product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
 
@@ -255,6 +257,7 @@ model CartItem {
   size          ProductSize @relation(fields: [sizeId], references: [id])
 
   @@index([cartId])
+  @@index([productId])
 }
 
 // ---------- Orders ----------
@@ -309,6 +312,7 @@ model OrderItem {
   product       Product @relation(fields: [productId], references: [id])
 
   @@index([orderId])
+  @@index([productId])
 }
 
 model OrderStatusEvent {
@@ -350,6 +354,7 @@ model SlotBooking {
 
   @@index([status, expiresAt])
   @@index([orderId])
+  @@index([slotId])
 }
 
 // ---------- Payments ----------

@@ -7,8 +7,10 @@ import { requireRole } from "../src/middleware/auth.js";
 import { errorHandler } from "../src/middleware/error-handler.js";
 import {
   createRateLimitMiddleware,
+  rlRead,
   type RateLimitBackend,
 } from "../src/middleware/rate-limit.js";
+import { catalogueRouter } from "../src/routes/catalogue.js";
 
 describe("IP normalization", () => {
   it("normalizes IPv4 and IPv4-mapped IPv6 addresses", () => {
@@ -67,6 +69,32 @@ describe("Rate limiter fail-open and fail-closed behavior", () => {
     const res = await request(app).get("/public");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ data: { ok: true } });
+  });
+
+  it("attaches rlRead to all four public catalogue routes", () => {
+    const expectedPaths = [
+      "/categories",
+      "/products",
+      "/products/:slug",
+      "/delivery-zones",
+    ];
+
+    const stack = catalogueRouter.stack as Array<{
+      route?: {
+        path?: string;
+        stack: Array<{ handle: unknown }>;
+      };
+    }>;
+
+    for (const expectedPath of expectedPaths) {
+      const layer = stack.find((entry) => entry.route?.path === expectedPath);
+      expect(layer, `Expected catalogue route ${expectedPath}`).toBeDefined();
+      const handlers = layer?.route?.stack.map((s) => s.handle) ?? [];
+      expect(
+        handlers,
+        `Expected rlRead middleware on ${expectedPath}`,
+      ).toContain(rlRead);
+    }
   });
 });
 

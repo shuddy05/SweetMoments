@@ -61,7 +61,9 @@ interface SeedSize {
 interface SeedOption {
   group: OptionGroup;
   name: string;
-  priceDelta: number; // kobo
+  priceDelta: number; // kobo (>= 0)
+  sortOrder: number;
+  isDefault: boolean;
 }
 
 interface SeedProduct {
@@ -78,6 +80,45 @@ interface SeedProduct {
   options: SeedOption[];
 }
 
+function buildOptions(
+  group: OptionGroup,
+  items: ReadonlyArray<{ name: string; priceDelta: number }>,
+  defaultName: string | null,
+): SeedOption[] {
+  if (defaultName === null) {
+    return items.map((item, idx) => ({
+      group,
+      name: item.name,
+      priceDelta: item.priceDelta,
+      sortOrder: idx + 1,
+      isDefault: false,
+    }));
+  }
+
+  const defaultItem = items.find((item) => item.name === defaultName);
+  if (!defaultItem) {
+    throw new Error(`Default option "${defaultName}" missing in group ${group}`);
+  }
+
+  const rest = items.filter((item) => item.name !== defaultName);
+  return [
+    {
+      group,
+      name: defaultItem.name,
+      priceDelta: 0,
+      sortOrder: 1,
+      isDefault: true,
+    },
+    ...rest.map((item, idx) => ({
+      group,
+      name: item.name,
+      priceDelta: item.priceDelta,
+      sortOrder: idx + 2,
+      isDefault: false,
+    })),
+  ];
+}
+
 const CATEGORIES: ReadonlyArray<SeedCategory> = [
   { name: "Birthday Cakes", slug: "birthday-cakes", sortOrder: 1 },
   { name: "Wedding Cakes", slug: "wedding-cakes", sortOrder: 2 },
@@ -89,61 +130,118 @@ const CATEGORIES: ReadonlyArray<SeedCategory> = [
   { name: "Snack Boxes", slug: "snack-boxes", sortOrder: 8 },
 ];
 
-const CAKE_FLAVOURS: SeedOption[] = [
-  { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-  { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 0 },
-  { group: OptionGroup.FLAVOUR, name: "Red Velvet", priceDelta: 150_000 },
-  { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 100_000 },
-  { group: OptionGroup.FLAVOUR, name: "Coconut", priceDelta: 150_000 },
-  { group: OptionGroup.FLAVOUR, name: "Marble", priceDelta: 100_000 },
-];
+const BASE_CAKE_FLAVOURS = [
+  { name: "Vanilla", priceDelta: 0 },
+  { name: "Chocolate", priceDelta: 0 },
+  { name: "Red Velvet", priceDelta: 150_000 },
+  { name: "Marble", priceDelta: 100_000 },
+  { name: "Lemon", priceDelta: 100_000 },
+  { name: "Coconut", priceDelta: 150_000 },
+] as const;
 
-const CAKE_FILLINGS: SeedOption[] = [
-  { group: OptionGroup.FILLING, name: "Whipped Vanilla Buttercream", priceDelta: 0 },
-  { group: OptionGroup.FILLING, name: "Cream Cheese", priceDelta: 200_000 },
-  { group: OptionGroup.FILLING, name: "Dark Chocolate Ganache", priceDelta: 250_000 },
-  { group: OptionGroup.FILLING, name: "Salted Caramel", priceDelta: 200_000 },
-  { group: OptionGroup.FILLING, name: "Mixed Berry Compote", priceDelta: 200_000 },
-];
+const BASE_CAKE_FILLINGS = [
+  { name: "Whipped Vanilla Buttercream", priceDelta: 0 },
+  { name: "Cream Cheese", priceDelta: 200_000 },
+  { name: "Dark Chocolate Ganache", priceDelta: 250_000 },
+  { name: "Salted Caramel", priceDelta: 200_000 },
+  { name: "Mixed Berry Compote", priceDelta: 200_000 },
+] as const;
 
-const CAKE_FROSTINGS: SeedOption[] = [
-  { group: OptionGroup.FROSTING, name: "Swiss Meringue Buttercream", priceDelta: 0 },
-  { group: OptionGroup.FROSTING, name: "Cream Cheese Frosting", priceDelta: 150_000 },
-  { group: OptionGroup.FROSTING, name: "Smooth Fondant Finish", priceDelta: 400_000 },
-];
+const BASE_CAKE_FROSTINGS = [
+  { name: "Swiss Meringue Buttercream", priceDelta: 0 },
+  { name: "Cream Cheese Frosting", priceDelta: 150_000 },
+  { name: "Smooth Fondant Finish", priceDelta: 400_000 },
+] as const;
 
-const CAKE_ADD_ONS: SeedOption[] = [
-  { group: OptionGroup.ADD_ON, name: "Candles", priceDelta: 150_000 },
-  { group: OptionGroup.ADD_ON, name: "Acrylic Topper", priceDelta: 350_000 },
-  { group: OptionGroup.ADD_ON, name: "Handwritten Card", priceDelta: 100_000 },
-  { group: OptionGroup.ADD_ON, name: "Mini Balloons", priceDelta: 300_000 },
-];
+const CAKE_ADD_ONS: SeedOption[] = buildOptions(
+  OptionGroup.ADD_ON,
+  [
+    { name: "Candles", priceDelta: 150_000 },
+    { name: "Handwritten Card", priceDelta: 100_000 },
+    { name: "Acrylic Topper", priceDelta: 350_000 },
+    { name: "Mini Balloons", priceDelta: 300_000 },
+  ],
+  null,
+);
 
-const STANDARD_CAKE_OPTIONS: SeedOption[] = [
-  ...CAKE_FLAVOURS,
-  ...CAKE_FILLINGS,
-  ...CAKE_FROSTINGS,
-  ...CAKE_ADD_ONS,
-];
+function buildCakeOptions(params: {
+  defaultFlavour: string;
+  defaultFilling: string;
+  defaultFrosting: string;
+  flavourOverrides?: ReadonlyArray<{ name: string; priceDelta: number }>;
+  fillingOverrides?: ReadonlyArray<{ name: string; priceDelta: number }>;
+  frostingOverrides?: ReadonlyArray<{ name: string; priceDelta: number }>;
+}): SeedOption[] {
+  return [
+    ...buildOptions(
+      OptionGroup.FLAVOUR,
+      params.flavourOverrides ?? BASE_CAKE_FLAVOURS,
+      params.defaultFlavour,
+    ),
+    ...buildOptions(
+      OptionGroup.FILLING,
+      params.fillingOverrides ?? BASE_CAKE_FILLINGS,
+      params.defaultFilling,
+    ),
+    ...buildOptions(
+      OptionGroup.FROSTING,
+      params.frostingOverrides ?? BASE_CAKE_FROSTINGS,
+      params.defaultFrosting,
+    ),
+    ...CAKE_ADD_ONS,
+  ];
+}
 
-const PASTRY_VARIANTS: SeedOption[] = [
-  { group: OptionGroup.VARIANT, name: "Beef", priceDelta: 0 },
-  { group: OptionGroup.VARIANT, name: "Chicken", priceDelta: 50_000 },
-  { group: OptionGroup.VARIANT, name: "Vegetarian", priceDelta: 0 },
-];
+const BEEF_FIRST_VARIANTS: SeedOption[] = buildOptions(
+  OptionGroup.VARIANT,
+  [
+    { name: "Beef", priceDelta: 0 },
+    { name: "Chicken", priceDelta: 50_000 },
+    { name: "Vegetarian", priceDelta: 0 },
+  ],
+  "Beef",
+);
 
-const YOGHURT_FLAVOURS: SeedOption[] = [
-  { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-  { group: OptionGroup.FLAVOUR, name: "Strawberry", priceDelta: 20_000 },
-  { group: OptionGroup.FLAVOUR, name: "Coconut", priceDelta: 20_000 },
-  { group: OptionGroup.FLAVOUR, name: "Mango", priceDelta: 20_000 },
-  { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 0 },
-];
+const CHICKEN_FIRST_VARIANTS: SeedOption[] = buildOptions(
+  OptionGroup.VARIANT,
+  [
+    { name: "Chicken", priceDelta: 0 },
+    { name: "Beef", priceDelta: 0 },
+    { name: "Vegetarian", priceDelta: 0 },
+  ],
+  "Chicken",
+);
 
-const CHILLED_ADD_ONS: SeedOption[] = [
-  { group: OptionGroup.ADD_ON, name: "Insulated Cold Pack", priceDelta: 100_000 },
-  { group: OptionGroup.ADD_ON, name: "Extra Toasted Granola", priceDelta: 50_000 },
-];
+const VEGETARIAN_FIRST_VARIANTS: SeedOption[] = buildOptions(
+  OptionGroup.VARIANT,
+  [
+    { name: "Vegetarian", priceDelta: 0 },
+    { name: "Chicken", priceDelta: 50_000 },
+    { name: "Beef", priceDelta: 50_000 },
+  ],
+  "Vegetarian",
+);
+
+const YOGHURT_FLAVOURS: SeedOption[] = buildOptions(
+  OptionGroup.FLAVOUR,
+  [
+    { name: "Vanilla", priceDelta: 0 },
+    { name: "Strawberry", priceDelta: 20_000 },
+    { name: "Mango", priceDelta: 20_000 },
+    { name: "Coconut", priceDelta: 20_000 },
+    { name: "Lemon", priceDelta: 0 },
+  ],
+  "Vanilla",
+);
+
+const CHILLED_ADD_ONS: SeedOption[] = buildOptions(
+  OptionGroup.ADD_ON,
+  [
+    { name: "Insulated Cold Pack", priceDelta: 100_000 },
+    { name: "Extra Toasted Granola", priceDelta: 50_000 },
+  ],
+  null,
+);
 
 const PRODUCTS: ReadonlyArray<SeedProduct> = [
   // ---------- Birthday Cakes (4) ----------
@@ -163,7 +261,31 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "8 inch", price: 4_200_000, servings: 18, sortOrder: 2 },
       { name: "10 inch", price: 5_800_000, servings: 28, sortOrder: 3 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Red Velvet",
+      defaultFilling: "Cream Cheese",
+      defaultFrosting: "Cream Cheese Frosting",
+      flavourOverrides: [
+        { name: "Red Velvet", priceDelta: 0 },
+        { name: "Vanilla", priceDelta: 0 },
+        { name: "Chocolate", priceDelta: 0 },
+        { name: "Marble", priceDelta: 100_000 },
+        { name: "Lemon", priceDelta: 100_000 },
+        { name: "Coconut", priceDelta: 150_000 },
+      ],
+      fillingOverrides: [
+        { name: "Cream Cheese", priceDelta: 0 },
+        { name: "Whipped Vanilla Buttercream", priceDelta: 0 },
+        { name: "Dark Chocolate Ganache", priceDelta: 200_000 },
+        { name: "Salted Caramel", priceDelta: 200_000 },
+        { name: "Mixed Berry Compote", priceDelta: 200_000 },
+      ],
+      frostingOverrides: [
+        { name: "Cream Cheese Frosting", priceDelta: 0 },
+        { name: "Swiss Meringue Buttercream", priceDelta: 0 },
+        { name: "Smooth Fondant Finish", priceDelta: 400_000 },
+      ],
+    }),
   },
   {
     name: "Double Chocolate Fudge Birthday Cake",
@@ -181,7 +303,26 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "8 inch", price: 4_500_000, servings: 18, sortOrder: 2 },
       { name: "10 inch", price: 6_200_000, servings: 28, sortOrder: 3 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Chocolate",
+      defaultFilling: "Dark Chocolate Ganache",
+      defaultFrosting: "Swiss Meringue Buttercream",
+      flavourOverrides: [
+        { name: "Chocolate", priceDelta: 0 },
+        { name: "Marble", priceDelta: 100_000 },
+        { name: "Red Velvet", priceDelta: 150_000 },
+        { name: "Vanilla", priceDelta: 0 },
+        { name: "Coconut", priceDelta: 150_000 },
+        { name: "Lemon", priceDelta: 100_000 },
+      ],
+      fillingOverrides: [
+        { name: "Dark Chocolate Ganache", priceDelta: 0 },
+        { name: "Salted Caramel", priceDelta: 150_000 },
+        { name: "Whipped Vanilla Buttercream", priceDelta: 0 },
+        { name: "Cream Cheese", priceDelta: 150_000 },
+        { name: "Mixed Berry Compote", priceDelta: 150_000 },
+      ],
+    }),
   },
   {
     name: "Vanilla Berry Crown Birthday Cake",
@@ -200,7 +341,18 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "10 inch", price: 5_500_000, servings: 28, sortOrder: 3 },
       { name: "2-Tier (6 + 8 inch)", price: 9_200_000, servings: 35, sortOrder: 4 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Vanilla",
+      defaultFilling: "Mixed Berry Compote",
+      defaultFrosting: "Swiss Meringue Buttercream",
+      fillingOverrides: [
+        { name: "Mixed Berry Compote", priceDelta: 0 },
+        { name: "Whipped Vanilla Buttercream", priceDelta: 0 },
+        { name: "Cream Cheese", priceDelta: 200_000 },
+        { name: "Salted Caramel", priceDelta: 200_000 },
+        { name: "Dark Chocolate Ganache", priceDelta: 250_000 },
+      ],
+    }),
   },
   {
     name: "Citrus & Coconut Island Cake",
@@ -218,7 +370,29 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "8 inch", price: 4_100_000, servings: 18, sortOrder: 2 },
       { name: "10 inch", price: 5_600_000, servings: 28, sortOrder: 3 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Coconut",
+      defaultFilling: "Whipped Coconut Cream",
+      defaultFrosting: "Coconut Cream Frosting",
+      flavourOverrides: [
+        { name: "Coconut", priceDelta: 0 },
+        { name: "Lemon", priceDelta: 0 },
+        { name: "Vanilla", priceDelta: 0 },
+        { name: "Chocolate", priceDelta: 0 },
+        { name: "Marble", priceDelta: 100_000 },
+        { name: "Red Velvet", priceDelta: 150_000 },
+      ],
+      fillingOverrides: [
+        { name: "Whipped Coconut Cream", priceDelta: 0 },
+        { name: "Mixed Berry Compote", priceDelta: 150_000 },
+        { name: "Salted Caramel", priceDelta: 200_000 },
+        { name: "Dark Chocolate Ganache", priceDelta: 200_000 },
+      ],
+      frostingOverrides: [
+        { name: "Coconut Cream Frosting", priceDelta: 0 },
+        { name: "Smooth Fondant Finish", priceDelta: 400_000 },
+      ],
+    }),
   },
 
   // ---------- Wedding Cakes (2) ----------
@@ -238,7 +412,11 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "2-Tier (8 + 10 inch)", price: 10_500_000, servings: 55, sortOrder: 2 },
       { name: "3-Tier (6 + 8 + 10 inch)", price: 12_000_000, servings: 75, sortOrder: 3 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Vanilla",
+      defaultFilling: "Whipped Vanilla Buttercream",
+      defaultFrosting: "Swiss Meringue Buttercream",
+    }),
   },
   {
     name: "Golden Bloom Tiered Celebration Cake",
@@ -255,7 +433,11 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "2-Tier (6 + 8 inch)", price: 9_500_000, servings: 35, sortOrder: 1 },
       { name: "3-Tier (6 + 8 + 10 inch)", price: 12_000_000, servings: 75, sortOrder: 2 },
     ],
-    options: STANDARD_CAKE_OPTIONS,
+    options: buildCakeOptions({
+      defaultFlavour: "Vanilla",
+      defaultFilling: "Whipped Vanilla Buttercream",
+      defaultFrosting: "Swiss Meringue Buttercream",
+    }),
   },
 
   // ---------- Cupcakes (3) ----------
@@ -275,7 +457,10 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 2_800_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 5_200_000, servings: 24, sortOrder: 3 },
     ],
-    options: [...CAKE_FLAVOURS, ...CAKE_ADD_ONS],
+    options: [
+      ...buildOptions(OptionGroup.FLAVOUR, BASE_CAKE_FLAVOURS, "Vanilla"),
+      ...CAKE_ADD_ONS,
+    ],
   },
   {
     name: "Red Velvet Cream Cheese Cupcakes",
@@ -294,8 +479,15 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 24", price: 5_800_000, servings: 24, sortOrder: 3 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Red Velvet", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 0 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Red Velvet", priceDelta: 0 },
+          { name: "Chocolate", priceDelta: 0 },
+          { name: "Vanilla", priceDelta: 0 },
+        ],
+        "Red Velvet",
+      ),
       ...CAKE_ADD_ONS,
     ],
   },
@@ -316,9 +508,15 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 24", price: 6_000_000, servings: 24, sortOrder: 3 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Coconut", priceDelta: 100_000 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Chocolate", priceDelta: 0 },
+          { name: "Vanilla", priceDelta: 0 },
+          { name: "Coconut", priceDelta: 100_000 },
+        ],
+        "Chocolate",
+      ),
       ...CAKE_ADD_ONS,
     ],
   },
@@ -341,8 +539,14 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "10 inch", price: 6_500_000, servings: 20, sortOrder: 3 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 100_000 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Vanilla", priceDelta: 0 },
+          { name: "Lemon", priceDelta: 100_000 },
+        ],
+        "Vanilla",
+      ),
       ...CAKE_ADD_ONS,
     ],
   },
@@ -363,8 +567,14 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "10 inch", price: 7_000_000, servings: 20, sortOrder: 3 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Chocolate", priceDelta: 150_000 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Vanilla", priceDelta: 0 },
+          { name: "Chocolate", priceDelta: 150_000 },
+        ],
+        "Vanilla",
+      ),
       ...CAKE_ADD_ONS,
     ],
   },
@@ -385,8 +595,14 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "10 inch", price: 7_200_000, servings: 20, sortOrder: 3 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 100_000 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Vanilla", priceDelta: 0 },
+          { name: "Lemon", priceDelta: 100_000 },
+        ],
+        "Vanilla",
+      ),
       ...CAKE_ADD_ONS,
     ],
   },
@@ -408,7 +624,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_750_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_400_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
   {
     name: "Flaky Spiced Chicken Pie",
@@ -426,7 +642,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_850_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_600_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: CHICKEN_FIRST_VARIANTS,
   },
   {
     name: "Crispy Scotch Egg Roll",
@@ -444,10 +660,14 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_750_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_400_000, servings: 24, sortOrder: 3 },
     ],
-    options: [
-      { group: OptionGroup.VARIANT, name: "Classic Mild", priceDelta: 0 },
-      { group: OptionGroup.VARIANT, name: "Pepper Spiced", priceDelta: 50_000 },
-    ],
+    options: buildOptions(
+      OptionGroup.VARIANT,
+      [
+        { name: "Classic Mild", priceDelta: 0 },
+        { name: "Pepper Spiced", priceDelta: 50_000 },
+      ],
+      "Classic Mild",
+    ),
   },
   {
     name: "Golden Beef Sausage Roll",
@@ -465,7 +685,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_650_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_200_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
 
   // ---------- Small Chops (3) ----------
@@ -485,14 +705,14 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_550_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_000_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
   {
     name: "Crunchy Garden Spring Rolls",
     slug: "crunchy-garden-spring-rolls",
     categorySlug: "small-chops",
     description:
-      "Crisp golden rolls filled with finely shredded cabbage, sweet carrots, bell peppers, and sesame-ginger seasoning. Made completely eggless and plant-based in the vegetarian variant, with chicken and beef options available on request. Served with a side of sweet chilli dip.",
+      "Crisp golden rolls filled with finely shredded cabbage, sweet carrots, bell peppers, and sesame-ginger seasoning. Made completely eggless and plant-based in the default vegetarian variant, with chicken and beef options available on request. Served with a side of sweet chilli dip.",
     productType: ProductType.PASTRY,
     productionLine: ProductionLine.HOT_PASTRIES,
     leadTimeHours: 24,
@@ -503,7 +723,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_550_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_000_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: VEGETARIAN_FIRST_VARIANTS,
   },
   {
     name: "Lagos Party Small Chops Pack",
@@ -521,7 +741,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 2_900_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 5_600_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
 
   // ---------- Yoghurt and Parfaits (3) ----------
@@ -575,9 +795,15 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "500 ml", price: 340_000, servings: 2, sortOrder: 2 },
     ],
     options: [
-      { group: OptionGroup.FLAVOUR, name: "Vanilla", priceDelta: 0 },
-      { group: OptionGroup.FLAVOUR, name: "Coconut", priceDelta: 20_000 },
-      { group: OptionGroup.FLAVOUR, name: "Lemon", priceDelta: 0 },
+      ...buildOptions(
+        OptionGroup.FLAVOUR,
+        [
+          { name: "Vanilla", priceDelta: 0 },
+          { name: "Lemon", priceDelta: 0 },
+          { name: "Coconut", priceDelta: 20_000 },
+        ],
+        "Vanilla",
+      ),
       ...CHILLED_ADD_ONS,
     ],
   },
@@ -599,7 +825,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 1_850_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 3_600_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
   {
     name: "Weekend Family Snack Box",
@@ -617,7 +843,7 @@ const PRODUCTS: ReadonlyArray<SeedProduct> = [
       { name: "Box of 12", price: 2_100_000, servings: 12, sortOrder: 2 },
       { name: "Box of 24", price: 4_000_000, servings: 24, sortOrder: 3 },
     ],
-    options: PASTRY_VARIANTS,
+    options: BEEF_FIRST_VARIANTS,
   },
 ];
 
@@ -667,6 +893,7 @@ async function syncProductChildren(
   const optionByKey = new Map(
     existingOptions.map((o) => [`${o.group}:${o.name}`, o.id]),
   );
+  const desiredKeys = new Set(options.map((o) => `${o.group}:${o.name}`));
 
   for (const option of options) {
     const key = `${option.group}:${option.name}`;
@@ -676,6 +903,8 @@ async function syncProductChildren(
         where: { id: existingId },
         data: {
           priceDelta: option.priceDelta,
+          sortOrder: option.sortOrder,
+          isDefault: option.isDefault,
           isActive: true,
         },
       });
@@ -686,10 +915,24 @@ async function syncProductChildren(
           group: option.group,
           name: option.name,
           priceDelta: option.priceDelta,
+          sortOrder: option.sortOrder,
+          isDefault: option.isDefault,
           isActive: true,
         },
       });
     }
+  }
+
+  // Deactivate any legacy option rows removed from this product's seed definition
+  const staleOptionIds = existingOptions
+    .filter((o) => !desiredKeys.has(`${o.group}:${o.name}`))
+    .map((o) => o.id);
+
+  if (staleOptionIds.length > 0) {
+    await prisma.productOption.updateMany({
+      where: { id: { in: staleOptionIds } },
+      data: { isActive: false, isDefault: false },
+    });
   }
 }
 

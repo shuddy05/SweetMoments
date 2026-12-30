@@ -70,6 +70,15 @@ Password rules: at least 10 characters. Passwords are hashed with bcrypt.
 
 `GET /products` query: `category` (slug), `type` (CAKE, PASTRY, CHILLED), `dietary` (repeatable), `flavour`, `minPrice`, `maxPrice` (kobo), `q`, `sort` (`popular`, `newest`, `price_asc`, `price_desc`), `page`, `pageSize` (default 12, max 48). Unknown parameters return `VALIDATION_ERROR`. Response includes `facets`: `{ categories: [{slug,count}], dietary: [{tag,count}], types: [{type,count}] }` computed under the current filters.
 
+**Option groups and selection rules** (enforced by pricing and order creation, and used by the UI):
+
+| Group | Selection | Required |
+|---|---|---|
+| `FLAVOUR`, `FILLING`, `FROSTING`, `VARIANT` | Exactly one | Yes, if the product has any options in that group |
+| `ADD_ON` | Zero or more | No |
+
+The option with `isDefault: true` is preselected, and each required group has exactly one default whose `priceDelta` is 0. Options are ordered by `sortOrder`. Product detail returns `isDefault` and `sortOrder` on every option. A product whose name fixes a flavour (for example a red velvet cake) offers that flavour as the default at no extra cost, and never charges extra for its own named flavour.
+
 ## 4. Pricing and slots
 
 | Method | Path | Auth | Limit | Notes |
