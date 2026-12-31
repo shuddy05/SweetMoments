@@ -83,12 +83,19 @@ The option with `isDefault: true` is preselected, and each required group has ex
 
 | Method | Path | Auth | Limit | Notes |
 |---|---|---|---|---|
-| POST | `/pricing/preview` | Public | RL_READ | Re-prices cart lines on the server. Works for guest carts. |
-| GET | `/slots/availability` | Public | RL_READ | `?from=YYYY-MM-DD&to=YYYY-MM-DD&lines=CAKES,HOT_PASTRIES`. Ignores expired holds. Never cached at the CDN. |
+| POST | `/pricing/preview` | Public | RL_READ | Re-prices cart lines on the server. Works for guest carts. `Cache-Control: private, no-store`. |
+| GET | `/slots/availability` | Public | RL_READ | `?from=YYYY-MM-DD&to=YYYY-MM-DD&lines=CAKES,HOT_PASTRIES&minLeadHours=48`. Ignores expired holds. `Cache-Control: private, no-store`. |
 
-`POST /pricing/preview` body: `{ items: [{ productId, sizeId, quantity, selections: [optionId], messageOnCake? }], zoneId? }`. Response: priced lines (`unitPrice`, `lineTotal`), `subtotal`, `deliveryFee`, `total`, the earliest allowed date per line from lead time, and `warnings` such as inactive products or `PRICE_CHANGED` compared to an optional `expectedTotal`.
+`POST /pricing/preview` body: `{ items: [{ productId, sizeId, quantity, selections?: [optionId], messageOnCake? }], fulfilment?, zoneId?, expectedTotal? }`.
 
-`GET /slots/availability` response: for each date, each time window (`MORNING`, `AFTERNOON`, `EVENING`) and each requested line: `{ remaining, isBlocked }`.
+- `quantity` is an integer from 1 to 50. `messageOnCake` is allowed only on `CAKE` products (max 40 chars, trimmed).
+- Missing required option groups (`FLAVOUR`, `FILLING`, `FROSTING`, `VARIANT`) are filled with the group's default and returned in `resolvedSelections`.
+- `deliveryFee` is the active zone's fee when `fulfilment` is `DELIVERY` (missing or inactive zone returns `VALIDATION_ERROR`), otherwise `0`.
+- Response: `{ data: { lines: [{ index, productId, name, sizeName, quantity, unitPrice, lineTotal, resolvedSelections: [{ optionId, group, name, priceDelta }], productionLine, leadTimeHours, earliestSlotStart }], subtotal, deliveryFee, total, earliestSlotStart, warnings: [{ code: "PRICE_CHANGED", message, newTotal }] } }`.
+
+`GET /slots/availability` query: `from` and `to` are Lagos dates (`YYYY-MM-DD`, `to >= from`, max 31 days inclusive); `lines` is a comma-separated list of `CAKES`, `HOT_PASTRIES`, `CHILLED` (defaults to all three); `minLeadHours` is optional (integer `0` to `336`, default `0`).
+
+- Response: `{ data: [{ date, windows: [{ window, start, end, lines: { [line]: { capacity, remaining, isBlocked, isAvailable } } }] }] }` for windows `MORNING` (`10:00`–`13:00`), `AFTERNOON` (`13:00`–`16:00`), and `EVENING` (`16:00`–`19:00`) in Africa/Lagos.
 
 ## 5. Cart (logged-in users)
 

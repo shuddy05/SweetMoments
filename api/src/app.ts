@@ -8,6 +8,8 @@ import { authRouter } from "./routes/auth.js";
 import { catalogueRouter } from "./routes/catalogue.js";
 import { healthRouter } from "./routes/health.js";
 import { meRouter } from "./routes/me.js";
+import { pricingRouter } from "./routes/pricing.js";
+import { slotsRouter } from "./routes/slots.js";
 
 export function createApp() {
   const app = express();
@@ -26,6 +28,8 @@ export function createApp() {
   app.use("/api/v1/health", healthRouter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/me", meRouter);
+  app.use("/api/v1/pricing", pricingRouter);
+  app.use("/api/v1/slots", slotsRouter);
   app.use("/api/v1", catalogueRouter);
 
   app.use(notFoundHandler);

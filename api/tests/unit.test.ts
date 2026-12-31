@@ -11,6 +11,8 @@ import {
   type RateLimitBackend,
 } from "../src/middleware/rate-limit.js";
 import { catalogueRouter } from "../src/routes/catalogue.js";
+import { pricingRouter } from "../src/routes/pricing.js";
+import { slotsRouter } from "../src/routes/slots.js";
 
 describe("IP normalization", () => {
   it("normalizes IPv4 and IPv4-mapped IPv6 addresses", () => {
@@ -95,6 +97,30 @@ describe("Rate limiter fail-open and fail-closed behavior", () => {
         `Expected rlRead middleware on ${expectedPath}`,
       ).toContain(rlRead);
     }
+  });
+
+  it("attaches rlRead to pricing preview and slots availability routes", () => {
+    const checkRouter = (
+      router: typeof pricingRouter,
+      expectedPath: string,
+    ) => {
+      const stack = router.stack as Array<{
+        route?: {
+          path?: string;
+          stack: Array<{ handle: unknown }>;
+        };
+      }>;
+      const layer = stack.find((entry) => entry.route?.path === expectedPath);
+      expect(layer, `Expected route ${expectedPath}`).toBeDefined();
+      const handlers = layer?.route?.stack.map((s) => s.handle) ?? [];
+      expect(
+        handlers,
+        `Expected rlRead middleware on ${expectedPath}`,
+      ).toContain(rlRead);
+    };
+
+    checkRouter(pricingRouter, "/preview");
+    checkRouter(slotsRouter, "/availability");
   });
 });
 

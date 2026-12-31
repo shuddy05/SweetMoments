@@ -3,9 +3,9 @@
 Updated by the coding agent at the end of every task. Paste this file into a new Claude chat to bring it up to speed.
 
 ## Current status
-Phase: 1, foundation (catalogue API, seed data, and option defaults complete)
-Last completed task: 003b option defaults (`docs/task/003b-option-defaults.md`)
-Next task: 004 pricing preview and slot availability (next task brief in `docs/task/`)
+Phase: 1, foundation (catalogue, option defaults, pricing preview, and slot availability complete)
+Last completed task: 004 pricing preview and slot availability (`docs/task/004-pricing-and-slots.md`)
+Next task: 005 cart and order booking (next task brief in `docs/task/`)
 
 ## Done
 - **001 scaffold:**
@@ -35,6 +35,13 @@ Next task: 004 pricing preview and slot availability (next task brief in `docs/t
   - Updated `GET /api/v1/products/:slug` in `api/src/services/catalogue.ts` to return `isDefault` and `sortOrder` on every option, ordered by `sortOrder`, then `name`.
   - Audited and updated all 24 seeded products in `api/prisma/seed.ts` so every required group (`FLAVOUR`, `FILLING`, `FROSTING`, `VARIANT`) has exactly one default at `priceDelta: 0` and `sortOrder: 1`, `ADD_ON` has no default, named-flavour/variant products default to their own flavour/variant at `priceDelta: 0`, and stale legacy option rows are deactivated cleanly on re-seed. Verified `npx prisma db seed` runs twice cleanly with zero duplicates.
   - Added seed audit test across all active DB products, option `isDefault`/`sortOrder` ordering fixture test (`tests/catalogue.test.ts`), and explicit `rlRead` route attachment + fail-open tests (`tests/unit.test.ts`). All 26 tests across 3 files, `typecheck`, `lint`, and `build` pass.
+- **004 pricing preview and slot availability:**
+  - Added default per-window capacity configuration (`CAKES: 3`, `HOT_PASTRIES: 8`, `CHILLED: 10`) in `api/src/config/capacity.ts`.
+  - Implemented shared Africa/Lagos (fixed UTC+1, no DST) timezone math, window start/lead-time rounding, lazy hold expiry `remaining` calculation, and `getSlotAvailability` in `api/src/services/slots.ts` (read-only; never creates `Slot` rows).
+  - Implemented server-authoritative `previewPricing` in `api/src/services/pricing.ts` enforcing active products/sizes/options, single-select required groups with automatic default resolution (`resolvedSelections`), multi-select `ADD_ON`s, integer kobo totals, `messageOnCake` (CAKE-only, trimmed, max 40 chars), `DELIVERY`/`PICKUP` zone validation, `PRICE_CHANGED` warning on `expectedTotal` mismatch, and per-line + overall `earliestSlotStart`.
+  - Wired `POST /api/v1/pricing/preview` (`api/src/routes/pricing.ts`) and `GET /api/v1/slots/availability` (`api/src/routes/slots.ts`) into `api/src/app.ts` with fail-open `RL_READ` and `Cache-Control: private, no-store`.
+  - Updated `docs/API.md` section 4 with the final request/response shapes.
+  - Added integration and unit tests in `api/tests/pricing.test.ts`, `api/tests/slots.test.ts`, and `api/tests/unit.test.ts` (all 40 tests across 5 files, `typecheck`, `lint`, and `build` pass; manual verification run against live seeded Red Velvet cake and 7-day slot availability).
 
 ## Decisions made while building
 - **Prisma version (`7.10.1`):** Pinned `prisma`, `@prisma/client`, and `@prisma/adapter-pg` to `^7.10.1`. Prisma `8.0.1` replaces `@prisma/client` with `@prisma/orm-postgres` and a contract-based workflow, whereas this project uses `schema.prisma` and `@prisma/client`.
