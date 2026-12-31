@@ -111,16 +111,25 @@ Guest carts live in the browser and are never sent to the API except through `/p
 
 | Method | Path | Auth | Limit | Notes |
 |---|---|---|---|---|
-| POST | `/orders` | Public or Customer | RL_HOLD | Validates, re-prices, books slots atomically, creates a `PENDING_PAYMENT` order with 10-minute holds. |
+| POST | `/orders` | Public or Customer | RL_HOLD | Validates, re-prices, books slots atomically, creates a `PENDING_PAYMENT` order with 10-minute holds. `Cache-Control: private, no-store`. |
 | POST | `/orders/:id/pay` | Public (order access token) or Customer | RL_PAY | Initialises Paystack. Returns `authorizationUrl` and `reference`. |
 | GET | `/payments/verify/:reference` | Public | RL_PAY | Fallback check after the Paystack redirect. Idempotent. |
 | POST | `/payments/webhook/paystack` | Public | none | Verifies the signature on the raw body, records `PaymentWebhookEvent`, confirms the order. Idempotent. |
-| GET | `/orders` | Customer | none | Own orders, newest first. |
-| GET | `/orders/:id` | Customer | none | Own order. |
-| GET | `/orders/track` | Public | RL_AUTH | `?orderNumber=&email=`. Returns status timeline only. |
-| POST | `/orders/:id/cancel` | Customer | none | Allowed until 48 hours before the slot. |
+| GET | `/orders` | Customer | none | Own orders, newest first, paginated (`page`, `pageSize` default 12, max 48). |
+| GET | `/orders/:id` | Customer or Order token | none | Owning customer or matching order token only; otherwise 404 (never 403). |
+| GET | `/orders/track` | Public | RL_AUTH | `?orderNumber=&email=` (RL_AUTH keyed by IP + email). Returns order summary and status timeline only; wrong number or email returns identical 404. |
+| POST | `/orders/:id/cancel` | Customer or Order token | none | `PENDING_PAYMENT` always allowed (releases holds and IP cap); `PAID`/`ACCEPTED` allowed until 48 hours before slot start (writes `"refund required"` event); other statuses or <48h return 409. |
 
-`POST /orders` body: `{ items, contact: {name,email,phone}, fulfilment, zoneId?, deliveryAddress?, slotDate, slotWindow, expectedTotal, notes? }`. On success it returns the order plus an `accessToken` scoped to that order (for guests). Errors: `SLOT_FULL`, `SLOT_BLOCKED`, `LEAD_TIME_NOT_MET`, `PRICE_CHANGED`. Booking uses one atomic update per production line; if any line fails, all holds from that request are released.
+`POST /orders` body: `{ items: [{ productId, sizeId, quantity, selections?: [optionId], messageOnCake?, notes? }], contact: { name, email, phone }, fulfilment, zoneId?, deliveryAddress?, slotDate, slotWindow, expectedTotal, notes? }`.
+
+- `contact.phone` is normalised to E.164 (`+234...` for Nigerian `0...`, `234...`, `+234...`; other valid `+` international numbers preserved).
+- `DELIVERY` requires an active `zoneId` and non-empty `deliveryAddress`; `PICKUP` ignores both.
+- `slotDate` must be a valid Lagos `YYYY-MM-DD` date not in the past and within 90 days; window start must be at or after server-computed `earliestSlotStart`.
+- Enforces max 3 active unpaid holds per IP (`holds:ip:<ip>` in Upstash Redis; 429 `RATE_LIMITED` when reached, 503 if Redis unavailable).
+- Returns **201** with `{ data: { id, orderNumber, userId, contactName, contactEmail, contactPhone, status, paymentStatus, fulfilment, zoneId, deliveryAddress, slotDate, slotWindow, subtotal, deliveryFee, total, amountPaid, notes, holdExpiresAt, createdAt, items, timeline, accessToken? } }`. Guest orders include a 24-hour order-scoped JWT `accessToken` (`sub` = order ID, `typ` = `"order"`, signed with `ORDER_TOKEN_SECRET`, rejected by `requireAuth`); logged-in orders omit `accessToken`.
+- Errors: `VALIDATION_ERROR` (400), `SLOT_FULL` (409), `SLOT_BLOCKED` (409), `LEAD_TIME_NOT_MET` (409), `PRICE_CHANGED` (409 with `{ expectedTotal, newTotal }`), `RATE_LIMITED` (429). Booking runs in a single interactive transaction in fixed line order (`CAKES`, `HOT_PASTRIES`, `CHILLED`); if any line fails, the entire transaction rolls back.
+
+`GET /orders/track` response: `{ data: { orderNumber, status, paymentStatus, slotDate, slotWindow, fulfilment, items: [{ name, sizeName, quantity }], timeline: [{ status, note, createdAt }] } }`.
 
 ## 7. Custom design requests (quote flow)
 
@@ -165,7 +174,7 @@ All admin routes use `RL_ADMIN`.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| POST | `/internal/cron/cleanup` | Header `x-cron-secret` | Releases expired holds, cancels unpaid expired orders, expires old quotes, deletes old OTP rows. Called by a daily Vercel cron. |
+| POST | `/internal/cron/cleanup` | Header `x-cron-secret` (constant-time) | Not rate limited. Releases expired `HELD` bookings (decrementing `Slot.booked`), cancels stale `PENDING_PAYMENT` orders (removing IP-cap entries and writing a status event), deletes `OtpCode` rows expired/consumed >1 day ago, deletes `RefreshToken` rows expired/revoked >7 days ago. Returns `{ data: { releasedBookings, cancelledOrders, deletedOtpCodes, deletedRefreshTokens } }`. Idempotent and concurrency-safe. |
 | (outbound) | `POST <WEB_URL>/api/revalidate` | Shared secret | The API calls this after product, category or zone edits so the web cache refreshes. |
 
 ## 10. Health

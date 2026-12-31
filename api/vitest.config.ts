@@ -6,5 +6,10 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    poolOptions: {
+      forks: {
+        maxForks: 2,
+      },
+    },
   },
 });

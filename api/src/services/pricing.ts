@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   Fulfilment,
   OptionGroup,
+  type Prisma,
   ProductType,
   type ProductionLine,
 } from "../generated/prisma/client.js";
@@ -95,15 +96,18 @@ interface LineValidationIssue {
   reason: string;
 }
 
+export type PricingDbClient = Prisma.TransactionClient | typeof prisma;
+
 export async function previewPricing(
   input: PricingPreviewInput,
   now: Date = new Date(),
+  db: PricingDbClient = prisma,
 ): Promise<PricingPreviewResult> {
   const uniqueProductIds = Array.from(
     new Set(input.items.map((item) => item.productId)),
   );
 
-  const products = await prisma.product.findMany({
+  const products = await db.product.findMany({
     where: {
       id: { in: uniqueProductIds },
     },
@@ -345,7 +349,7 @@ export async function previewPricing(
       );
     }
 
-    const zone = await prisma.deliveryZone.findFirst({
+    const zone = await db.deliveryZone.findFirst({
       where: {
         id: normalizedZoneId,
         isActive: true,

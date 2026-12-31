@@ -3,16 +3,21 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { Role } from "../src/generated/prisma/client.js";
 import { normalizeIp } from "../src/lib/ip.js";
+import { normalizePhone } from "../src/lib/phone.js";
 import { requireRole } from "../src/middleware/auth.js";
 import { errorHandler } from "../src/middleware/error-handler.js";
 import {
   createRateLimitMiddleware,
+  rlAuth,
+  rlHold,
   rlRead,
   type RateLimitBackend,
 } from "../src/middleware/rate-limit.js";
 import { catalogueRouter } from "../src/routes/catalogue.js";
+import { ordersRouter } from "../src/routes/orders.js";
 import { pricingRouter } from "../src/routes/pricing.js";
 import { slotsRouter } from "../src/routes/slots.js";
+import { generateOrderNumber } from "../src/services/orders.js";
 
 describe("IP normalization", () => {
   it("normalizes IPv4 and IPv4-mapped IPv6 addresses", () => {
@@ -121,6 +126,67 @@ describe("Rate limiter fail-open and fail-closed behavior", () => {
 
     checkRouter(pricingRouter, "/preview");
     checkRouter(slotsRouter, "/availability");
+  });
+
+  it("attaches rlHold to POST /orders and rlAuth to GET /orders/track", () => {
+    const stack = ordersRouter.stack as Array<{
+      route?: {
+        path?: string;
+        methods?: Record<string, boolean>;
+        stack: Array<{ handle: unknown }>;
+      };
+    }>;
+
+    const createLayer = stack.find(
+      (entry) => entry.route?.path === "/" && entry.route.methods?.post,
+    );
+    expect(createLayer).toBeDefined();
+    expect(createLayer?.route?.stack.map((s) => s.handle)).toContain(rlHold);
+
+    const trackLayer = stack.find(
+      (entry) => entry.route?.path === "/track" && entry.route.methods?.get,
+    );
+    expect(trackLayer).toBeDefined();
+    expect(trackLayer?.route?.stack.map((s) => s.handle)).toContain(rlAuth);
+  });
+});
+
+describe("Phone normalisation and order number formatting", () => {
+  it("normalises Nigerian local, 234, +234, and other valid international numbers, and rejects junk", () => {
+    expect(normalizePhone("08031234567")).toBe("+2348031234567");
+    expect(normalizePhone("0803-123-4567")).toBe("+2348031234567");
+    expect(normalizePhone("2348031234567")).toBe("+2348031234567");
+    expect(normalizePhone("+2348031234567")).toBe("+2348031234567");
+    expect(normalizePhone("+234 803 123 4567")).toBe("+2348031234567");
+    expect(normalizePhone("+447700900123")).toBe("+447700900123");
+    expect(normalizePhone("+14155552671")).toBe("+14155552671");
+
+    for (const invalid of [
+      "",
+      "   ",
+      "not-a-phone",
+      "0803123456", // 10 digits
+      "080312345678", // 12 digits
+      "8031234567", // missing prefix
+      "+23408031234567", // leading 0 after +234
+      "+234803123", // too short Nigerian
+      "+123", // too short international
+      "002348031234567", // 00 prefix not allowed
+    ]) {
+      expect(() => normalizePhone(invalid), `Expected "${invalid}" to fail`).toThrow(
+        expect.objectContaining({ statusCode: 400, code: "VALIDATION_ERROR" }),
+      );
+    }
+  });
+
+  it("formats order numbers as SM-YYMMDD-XXXX in Lagos date with no look-alike characters", () => {
+    // 2027-01-05T23:30:00Z is 2027-01-06 00:30 WAT (Lagos date = 270106)
+    const lagosNextDay = new Date("2027-01-05T23:30:00.000Z");
+    for (let i = 0; i < 30; i += 1) {
+      const num = generateOrderNumber(lagosNextDay);
+      expect(num).toMatch(/^SM-270106-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/);
+      expect(num.slice(-4)).not.toMatch(/[01IO]/);
+    }
   });
 });
 

@@ -196,10 +196,14 @@ export function createRateLimitMiddleware(options: {
   };
 }
 
-function getBodyEmail(req: Request): string | null {
+function getRequestEmail(req: Request): string | null {
   const body = req.body as Record<string, unknown> | undefined;
   if (body && typeof body.email === "string" && body.email.trim().length > 0) {
     return normalizeEmail(body.email);
+  }
+  const queryEmail = req.query.email;
+  if (typeof queryEmail === "string" && queryEmail.trim().length > 0) {
+    return normalizeEmail(queryEmail);
   }
   return null;
 }
@@ -207,10 +211,10 @@ function getBodyEmail(req: Request): string | null {
 const ipKey = (req: Request): string => getClientIp(req);
 const ipEmailKey = (req: Request): string => {
   const ip = getClientIp(req);
-  const email = getBodyEmail(req);
+  const email = getRequestEmail(req);
   return email ? `${ip}:${email}` : ip;
 };
-const emailOnlyKey = (req: Request): string | null => getBodyEmail(req);
+const emailOnlyKey = (req: Request): string | null => getRequestEmail(req);
 
 // Global safety net: 300 requests per minute per IP
 export const globalRateLimit = createRateLimitMiddleware({
@@ -253,6 +257,154 @@ export const rlRead = createRateLimitMiddleware({
   failMode: "open",
   rules: [{ backend: createBackend("read_ip", 120, "1 m"), keyFn: ipKey }],
 });
+
+// RL_HOLD: 10/min per IP (fail closed; paired with the 3-active-holds-per-IP cap)
+export const rlHold = createRateLimitMiddleware({
+  name: "hold",
+  failMode: "closed",
+  rules: [{ backend: createBackend("hold_ip", 10, "1 m"), keyFn: ipKey }],
+});
+
+export const MAX_ACTIVE_HOLDS_PER_IP = 3;
+const HOLD_CAP_KEY_TTL_SECONDS = 15 * 60;
+
+// In-memory fallback used only in development/test when Upstash Redis is not configured
+const memoryIpHolds = new Map<string, Map<string, number>>();
+const memoryOrderToIp = new Map<string, string>();
+
+function ipHoldSetKey(ip: string): string {
+  return `holds:ip:${ip}`;
+}
+
+function orderHoldLookupKey(orderId: string): string {
+  return `holds:order:${orderId}`;
+}
+
+export async function checkIpHoldCap(
+  ip: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const nowMs = now.getTime();
+  const key = ipHoldSetKey(ip);
+  const redis = getRedisClient();
+
+  if (!redis) {
+    const entries = memoryIpHolds.get(key) ?? new Map<string, number>();
+    for (const [orderId, expiresAtMs] of entries) {
+      if (expiresAtMs <= nowMs) {
+        entries.delete(orderId);
+        memoryOrderToIp.delete(orderId);
+      }
+    }
+    memoryIpHolds.set(key, entries);
+
+    if (entries.size >= MAX_ACTIVE_HOLDS_PER_IP) {
+      const earliestExpiry = Math.min(...entries.values());
+      const retryAfter = Math.max(1, Math.ceil((earliestExpiry - nowMs) / 1000));
+      throw new AppError(
+        429,
+        "RATE_LIMITED",
+        `Maximum of ${MAX_ACTIVE_HOLDS_PER_IP} active unpaid order holds reached. Please complete or cancel an existing order first.`,
+        { maxActiveHolds: MAX_ACTIVE_HOLDS_PER_IP, retryAfter },
+        { "Retry-After": String(retryAfter) },
+      );
+    }
+    return;
+  }
+
+  try {
+    await redis.zremrangebyscore(key, 0, nowMs);
+    const activeCount = await redis.zcard(key);
+
+    if (activeCount >= MAX_ACTIVE_HOLDS_PER_IP) {
+      let retryAfter = 60;
+      const earliest = await redis.zrange<Array<string | number>>(key, 0, 0, {
+        withScores: true,
+      });
+      const earliestScore = Number(earliest[1]);
+      if (Number.isFinite(earliestScore) && earliestScore > nowMs) {
+        retryAfter = Math.max(1, Math.ceil((earliestScore - nowMs) / 1000));
+      }
+
+      throw new AppError(
+        429,
+        "RATE_LIMITED",
+        `Maximum of ${MAX_ACTIVE_HOLDS_PER_IP} active unpaid order holds reached. Please complete or cancel an existing order first.`,
+        { maxActiveHolds: MAX_ACTIVE_HOLDS_PER_IP, retryAfter },
+        { "Retry-After": String(retryAfter) },
+      );
+    }
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    logger.error(
+      { err, key: "holds_ip_cap" },
+      "Redis unavailable during IP hold cap check; failing closed",
+    );
+    throw new AppError(
+      503,
+      "SERVICE_UNAVAILABLE",
+      "Service temporarily unavailable. Please try again shortly.",
+    );
+  }
+}
+
+export async function recordIpHold(
+  ip: string,
+  orderId: string,
+  expiresAtMs: number,
+): Promise<void> {
+  const key = ipHoldSetKey(ip);
+  const orderKey = orderHoldLookupKey(orderId);
+  const redis = getRedisClient();
+
+  if (!redis) {
+    const entries = memoryIpHolds.get(key) ?? new Map<string, number>();
+    entries.set(orderId, expiresAtMs);
+    memoryIpHolds.set(key, entries);
+    memoryOrderToIp.set(orderId, ip);
+    return;
+  }
+
+  try {
+    await redis.zadd(key, { score: expiresAtMs, member: orderId });
+    await redis.expire(key, HOLD_CAP_KEY_TTL_SECONDS);
+    await redis.set(orderKey, ip, { ex: HOLD_CAP_KEY_TTL_SECONDS });
+  } catch (err) {
+    logger.warn(
+      { err, orderId },
+      "Failed to record IP hold in Redis after order creation",
+    );
+  }
+}
+
+export async function releaseIpHold(orderId: string): Promise<void> {
+  const orderKey = orderHoldLookupKey(orderId);
+  const redis = getRedisClient();
+
+  if (!redis) {
+    const ip = memoryOrderToIp.get(orderId);
+    if (ip) {
+      memoryIpHolds.get(ipHoldSetKey(ip))?.delete(orderId);
+      memoryOrderToIp.delete(orderId);
+    }
+    return;
+  }
+
+  try {
+    const ip = await redis.get<string>(orderKey);
+    if (ip) {
+      await redis.zrem(ipHoldSetKey(ip), orderId);
+      await redis.del(orderKey);
+    }
+  } catch (err) {
+    logger.warn(
+      { err, orderId },
+      "Failed to remove IP hold entry from Redis",
+    );
+  }
+}
 
 // 60-second OTP resend cooldown store keyed by (email, purpose) so non-existent
 // emails enforce the same cooldown without leaking whether an email is registered.

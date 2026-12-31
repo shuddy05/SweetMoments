@@ -3,9 +3,9 @@
 Updated by the coding agent at the end of every task. Paste this file into a new Claude chat to bring it up to speed.
 
 ## Current status
-Phase: 1, foundation (catalogue, option defaults, pricing preview, and slot availability complete)
-Last completed task: 004 pricing preview and slot availability (`docs/task/004-pricing-and-slots.md`)
-Next task: 005 cart and order booking (next task brief in `docs/task/`)
+Phase: 1, foundation (orders, atomic slot booking, holds, tracking, cancellation, and cleanup complete)
+Last completed task: 005 orders and atomic slot booking (`docs/task/005-orders-and-booking.md`)
+Next task: 006 Paystack payments and webhooks (next task brief in `docs/task/`)
 
 ## Done
 - **001 scaffold:**
@@ -42,6 +42,13 @@ Next task: 005 cart and order booking (next task brief in `docs/task/`)
   - Wired `POST /api/v1/pricing/preview` (`api/src/routes/pricing.ts`) and `GET /api/v1/slots/availability` (`api/src/routes/slots.ts`) into `api/src/app.ts` with fail-open `RL_READ` and `Cache-Control: private, no-store`.
   - Updated `docs/API.md` section 4 with the final request/response shapes.
   - Added integration and unit tests in `api/tests/pricing.test.ts`, `api/tests/slots.test.ts`, and `api/tests/unit.test.ts` (all 40 tests across 5 files, `typecheck`, `lint`, and `build` pass; manual verification run against live seeded Red Velvet cake and 7-day slot availability).
+- **005 orders, atomic slot booking, holds, tracking, cancellation, and cleanup:**
+  - Added `ORDER_TOKEN_SECRET` and `CRON_SECRET` to `api/src/config/env.ts` (required in `production`, distinct dev/test fallbacks locally, verified `ORDER_TOKEN_SECRET !== JWT_ACCESS_SECRET`) and `api/.env.example`.
+  - Added Nigerian/E.164 phone normaliser (`api/src/lib/phone.ts`), order-scoped 24h guest JWT helpers (`signOrderAccessToken`/`verifyOrderAccessToken` in `api/src/lib/tokens.ts`, rejected by `requireAuth`), and `optionalAuth`/`resolveOrderCaller` in `api/src/middleware/auth.ts`.
+  - Added fail-closed `RL_HOLD` (10/min per IP), query-email support for `RL_AUTH` on `GET /orders/track`, and Upstash Redis sorted-set active-hold cap (`holds:ip:<ip>`, max 3 active unpaid holds per IP, reverse-mapped via `holds:order:<orderId>` for cancel/cleanup removal, fail-closed `503`) in `api/src/middleware/rate-limit.ts`.
+  - Implemented `POST /api/v1/orders`, `GET /api/v1/orders`, `GET /api/v1/orders/track`, `GET /api/v1/orders/:id`, and `POST /api/v1/orders/:id/cancel` in `api/src/services/orders.ts` and `api/src/routes/orders.ts` with single-transaction (15s timeout) re-pricing, fixed-order line booking (`CAKES` -> `HOT_PASTRIES` -> `CHILLED`), parameterised atomic hold reclaim + capacity increment SQL, order-number collision retries (`SM-YYMMDD-XXXX`), `OrderItem` snapshotting, 404 ownership isolation, and 48-hour paid cancellation rules.
+  - Implemented constant-time `x-cron-secret`-authenticated `POST /api/v1/internal/cron/cleanup` (`api/src/services/cleanup.ts`, `api/src/routes/internal.ts`, mounted before `globalRateLimit`) and added daily cron entry in `api/vercel.json`.
+  - Updated `docs/API.md` sections 6 and 9, and added 15 new integration tests (`tests/orders.test.ts`, `tests/cleanup.test.ts`) plus 3 unit tests (`tests/unit.test.ts`) covering concurrency (10 parallel orders vs capacity 3), all-or-nothing rollback, lazy hold reclaim, IP cap, tracking, cancellation, and idempotent cleanup.
 
 ## Decisions made while building
 - **Prisma version (`7.10.1`):** Pinned `prisma`, `@prisma/client`, and `@prisma/adapter-pg` to `^7.10.1`. Prisma `8.0.1` replaces `@prisma/client` with `@prisma/orm-postgres` and a contract-based workflow, whereas this project uses `schema.prisma` and `@prisma/client`.
@@ -61,6 +68,8 @@ Next task: 005 cart and order booking (next task brief in `docs/task/`)
 - **Web fonts (temporary):** Removed default `next/font/google` fetch from `web/src/app/layout.tsx` so `next build` works offline during scaffolding; typography will be added in the storefront UI phase.
 
 ## Open issues and questions
+- **Task 006 critical note (payment after hold expiry):** A Paystack payment can arrive after an order's 10-minute slot holds have expired (and been reclaimed lazily or by cleanup). Payment confirmation in Task 006 MUST check that the order's `SlotBooking` rows are still `HELD` before marking them `CONFIRMED`; if any were already `RELEASED`, it must try to re-book the slot atomically or flag the order/payment for refund instead of silently confirming an overbooked slot.
+- **Local `.env` reminder:** Add generated `ORDER_TOKEN_SECRET` and `CRON_SECRET` values to `api/.env` (currently using dev-only fallbacks locally; both are required in `NODE_ENV=production`).
 - **PRD section 16 sync needed:** `api/prisma/schema.prisma` now includes `ProductOption.sortOrder`, `ProductOption.isDefault`, and FK indexes `CartItem(productId)`, `OrderItem(productId)`, and `SlotBooking(slotId)` from Task 003b; `docs/PRD Velvet Crumb Cakes (Portfolio Project).md` section 16 should be synced to match.
 - Which custom sender domain (with SPF and DKIM) will Brevo use before public launch? (Verified personal sender works for local dev and delivered to Primary inbox.)
 - Is a 10-minute slot hold long enough for bank transfers?

@@ -6,6 +6,7 @@ import { AppError } from "../middleware/error-handler.js";
 import { prisma } from "./prisma.js";
 
 const ACCESS_TOKEN_TTL = "15m";
+const ORDER_TOKEN_TTL = "24h";
 const REFRESH_TOKEN_BYTES = 48;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -15,9 +16,18 @@ function getAccessSecretKey(): Uint8Array {
   return new TextEncoder().encode(env.JWT_ACCESS_SECRET);
 }
 
+function getOrderTokenSecretKey(): Uint8Array {
+  return new TextEncoder().encode(env.ORDER_TOKEN_SECRET);
+}
+
 export interface AccessTokenPayload {
   sub: string;
   role: Role;
+}
+
+export interface OrderTokenPayload {
+  sub: string;
+  typ: "order";
 }
 
 export interface TokenPair {
@@ -46,6 +56,7 @@ export async function verifyAccessToken(
     });
 
     if (
+      payload.typ === "order" ||
       typeof payload.sub !== "string" ||
       payload.sub.length === 0 ||
       typeof payload.role !== "string" ||
@@ -63,6 +74,47 @@ export async function verifyAccessToken(
       throw err;
     }
     throw new AppError(401, "UNAUTHENTICATED", "Invalid or expired access token");
+  }
+}
+
+export async function signOrderAccessToken(orderId: string): Promise<string> {
+  return new SignJWT({ typ: "order" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(orderId)
+    .setIssuedAt()
+    .setExpirationTime(ORDER_TOKEN_TTL)
+    .sign(getOrderTokenSecretKey());
+}
+
+export async function verifyOrderAccessToken(
+  token: string,
+): Promise<OrderTokenPayload> {
+  try {
+    const { payload } = await jwtVerify(token, getOrderTokenSecretKey(), {
+      algorithms: ["HS256"],
+    });
+
+    if (
+      typeof payload.sub !== "string" ||
+      payload.sub.length === 0 ||
+      payload.typ !== "order"
+    ) {
+      throw new AppError(401, "UNAUTHENTICATED", "Invalid order access token");
+    }
+
+    return {
+      sub: payload.sub,
+      typ: "order",
+    };
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    throw new AppError(
+      401,
+      "UNAUTHENTICATED",
+      "Invalid or expired order access token",
+    );
   }
 }
 

@@ -20,6 +20,8 @@ const envSchema = z
     JWT_ACCESS_SECRET: z.string().min(1, "JWT_ACCESS_SECRET is required"),
     JWT_REFRESH_SECRET: z.string().min(1, "JWT_REFRESH_SECRET is required"),
     OTP_HMAC_SECRET: z.string().min(1, "OTP_HMAC_SECRET is required"),
+    ORDER_TOKEN_SECRET: optionalString,
+    CRON_SECRET: optionalString,
     UPSTASH_REDIS_REST_URL: optionalUrl,
     UPSTASH_REDIS_REST_TOKEN: optionalString,
     BREVO_API_KEY: optionalString,
@@ -55,6 +57,20 @@ const envSchema = z
     }
 
     if (data.NODE_ENV === "production") {
+      if (!data.ORDER_TOKEN_SECRET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["ORDER_TOKEN_SECRET"],
+          message: "ORDER_TOKEN_SECRET is required in production",
+        });
+      }
+      if (!data.CRON_SECRET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CRON_SECRET"],
+          message: "CRON_SECRET is required in production",
+        });
+      }
       if (!data.UPSTASH_REDIS_REST_URL) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -84,9 +100,28 @@ const envSchema = z
         });
       }
     }
+
+    if (
+      data.ORDER_TOKEN_SECRET &&
+      data.ORDER_TOKEN_SECRET === data.JWT_ACCESS_SECRET
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ORDER_TOKEN_SECRET"],
+        message: "ORDER_TOKEN_SECRET must be different from JWT_ACCESS_SECRET",
+      });
+    }
   });
 
-export type Env = z.infer<typeof envSchema>;
+export interface Env extends Omit<z.infer<typeof envSchema>, "ORDER_TOKEN_SECRET" | "CRON_SECRET"> {
+  ORDER_TOKEN_SECRET: string;
+  CRON_SECRET: string;
+}
+
+const DEV_FALLBACK_ORDER_TOKEN_SECRET =
+  "dev-only-order-token-secret-replace-in-api-env-before-production";
+const DEV_FALLBACK_CRON_SECRET =
+  "dev-only-cron-secret-replace-in-api-env-before-production";
 
 function loadEnv(): Env {
   const parsed = envSchema.safeParse(process.env);
@@ -102,7 +137,12 @@ function loadEnv(): Env {
     process.exit(1);
   }
 
-  return parsed.data;
+  return {
+    ...parsed.data,
+    ORDER_TOKEN_SECRET:
+      parsed.data.ORDER_TOKEN_SECRET ?? DEV_FALLBACK_ORDER_TOKEN_SECRET,
+    CRON_SECRET: parsed.data.CRON_SECRET ?? DEV_FALLBACK_CRON_SECRET,
+  };
 }
 
 export const env: Env = loadEnv();
