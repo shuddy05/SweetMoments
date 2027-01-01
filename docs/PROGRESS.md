@@ -69,7 +69,6 @@ Next task: 006 Paystack payments and webhooks (next task brief in `docs/task/`)
 
 ## Open issues and questions
 - **Task 006 critical note (payment after hold expiry):** A Paystack payment can arrive after an order's 10-minute slot holds have expired (and been reclaimed lazily or by cleanup). Payment confirmation in Task 006 MUST check that the order's `SlotBooking` rows are still `HELD` before marking them `CONFIRMED`; if any were already `RELEASED`, it must try to re-book the slot atomically or flag the order/payment for refund instead of silently confirming an overbooked slot.
-- **Local `.env` reminder:** Add generated `ORDER_TOKEN_SECRET` and `CRON_SECRET` values to `api/.env` (currently using dev-only fallbacks locally; both are required in `NODE_ENV=production`).
 - **PRD section 16 sync needed:** `api/prisma/schema.prisma` now includes `ProductOption.sortOrder`, `ProductOption.isDefault`, and FK indexes `CartItem(productId)`, `OrderItem(productId)`, and `SlotBooking(slotId)` from Task 003b; `docs/PRD Velvet Crumb Cakes (Portfolio Project).md` section 16 should be synced to match.
 - Which custom sender domain (with SPF and DKIM) will Brevo use before public launch? (Verified personal sender works for local dev and delivered to Primary inbox.)
 - Is a 10-minute slot hold long enough for bank transfers?
